@@ -1,21 +1,15 @@
 require_relative "position"
 
+# Compares current holdings with target weights and proposes purchases and
+# sales without changing the holdings.
 class Portfolio
   def initialize(positions:, allocation:)
     @positions = positions.to_h { |position| [position.stock, position] }
     @allocation = allocation.transform_values { |weight| BigDecimal(weight.to_s) }
 
     raise ArgumentError, "Duplicate position" if @positions.size != positions.size
-    unless @allocation.values.all? { |weight| weight.between?(0, 1) } && @allocation.values.sum == 1
-      raise ArgumentError, "Weights must be between 0 and 1 and sum to 1"
-    end
-
-    @allocation.each_key do |stock|
-      position = @positions[stock]
-      if position && position.stock.current_price != stock.current_price
-        raise ArgumentError, "Conflicting prices for #{stock.ticker}"
-      end
-    end
+    validate_weights!
+    validate_prices!
   end
 
   def total_value
@@ -24,9 +18,9 @@ class Portfolio
 
   def rebalance
     value = total_value
+    stocks = @positions.keys | @allocation.keys
 
-    # Include both exits (no target) and entries (no current position).
-    (@positions.keys | @allocation.keys).filter_map do |stock|
+    stocks.filter_map do |stock|
       target = value * @allocation.fetch(stock, 0)
       current = @positions[stock]&.market_value || 0
       difference = target - current
@@ -37,6 +31,27 @@ class Portfolio
         action: difference.positive? ? :buy : :sell,
         quantity: difference.abs / stock.current_price
       }
+    end
+  end
+
+  private
+
+  def validate_weights!
+    weights = @allocation.values
+    if weights.any? { |weight| !weight.between?(0, 1) }
+      raise ArgumentError, "Weights must be between 0 and 1"
+    end
+
+    raise ArgumentError, "Weights must sum to 1" if weights.sum != 1
+  end
+
+  def validate_prices!
+    @allocation.each_key do |stock|
+      position = @positions[stock]
+      next if position.nil?
+      next if position.stock.current_price == stock.current_price
+
+      raise ArgumentError, "Conflicting prices for #{stock.ticker}"
     end
   end
 end

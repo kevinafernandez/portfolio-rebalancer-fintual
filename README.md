@@ -2,21 +2,47 @@
 
 A pure Ruby solution to [Fintual's portfolio challenge](https://jobs.lever.co/fintual/9c863695-5fdd-40f3-a907-fc8db1227036). Given current holdings and target weights, `Portfolio#rebalance` proposes trades. It leaves the portfolio unchanged.
 
-## Run the tests
+[Read the development conversation](https://chatgpt.com/s/cx_6b2064d8a5d88191880c6d4af9c08889). I used OpenAI Codex to explore the design, implement the Ruby classes, write tests and refine the documentation.
 
-Tested with Ruby 3.2.2 and Bundler 4.0.6. The only runtime dependency is BigDecimal. Tests use RSpec Core and Expectations.
+## How I built the rebalancer
+
+1. **Define what a percentage means.** Ten shares at $500 and twenty-five shares at $200 are each worth $5,000. In a portfolio containing only those holdings, each represents 50% of the invested money.
+2. **Separate prices from ownership.** A [Stock](lib/stock.rb) holds a ticker and price. A [Position](lib/position.rb) pairs that stock with a quantity. Two investors can use the same quote and own different amounts.
+3. **Represent the target.** A [Portfolio](lib/portfolio.rb) stores target weights in a hash keyed by stock. This keeps the price available even for a stock the investor has yet to buy. A weight of `"0.4"` means 40%.
+4. **Compare amounts directly.** Multiplying the portfolio value by each weight gives the target amount. Subtracting the current amount tells us how much to buy or sell without first calculating current percentages.
+5. **Return a proposal.** Each trade has a stock, an explicit `:buy` or `:sell` action and a positive quantity. The caller can review the proposal or run it again without changing any holdings.
+
+## Walk through a $10,000 portfolio
+
+Suppose we want 40% META, 50% AAPL and 10% MSFT. We already hold GOOG, which has no target weight. All prices below are illustrative.
+
+**Step 1. Value the holdings.** Multiply each share count by its price. The three current positions add up to $10,000.
+
+**Step 2. Calculate the gaps.** Include every stock that appears in either the holdings or the target. MSFT starts at zero and GOOG has a target of zero.
+
+| Stock | Shares × price | Current value | Weight | Target value | Target − current |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| META | 10 × $500 | $5,000 | 40% | $4,000 | −$1,000 |
+| AAPL | 15 × $200 | $3,000 | 50% | $5,000 | +$2,000 |
+| GOOG | 20 × $100 | $2,000 | 0% | $0 | −$2,000 |
+| MSFT | 0 × $250 | $0 | 10% | $1,000 | +$1,000 |
+| **Total** | | **$10,000** | **100%** | **$10,000** | **$0** |
+
+**Step 3. Convert each gap to shares.** Divide the absolute gap by the price. META is $1,000 above target, so sell 2 shares at $500 each. Selling all 20 GOOG shares releases another $2,000. Together the sales cover 10 AAPL shares and 4 MSFT shares.
+
+## Run it locally
+
+Tested with Ruby 3.2.2 and Bundler 4.0.6. From the repository root, install the dependencies and run the RSpec suite.
 
 ```sh
 bundle install
 bundle exec rspec --format documentation
 ```
 
-## Example
-
-From the repository root, run `bundle exec irb` and paste the following example. Prices are illustrative.
+Start `bundle exec irb` in the same directory and paste this example.
 
 ```ruby
-require_relative "lib/portfolio"
+require "./lib/portfolio"
 
 meta = Stock.new("META", current_price: 500)
 aapl = Stock.new("AAPL", current_price: 200)
@@ -44,24 +70,34 @@ sell 20.0 GOOG
 buy 4.0 MSFT
 ```
 
-The holdings are worth 10,000. META's target is 4,000, so selling two shares releases 1,000. Exiting GOOG releases another 2,000. Those proceeds cover both purchases.
+### Fractional shares
 
-## Design decisions
+In the same session, start with one $200 AAPL share and split the portfolio equally between AAPL and META. Moving $100 requires selling half an AAPL share and buying a fifth of a META share.
 
-- **Stock** captures a price snapshot. Its normalized ticker defines equality and hashing, so independently constructed stocks can identify the same holding. Tickers are unique within this single-market model. A portfolio rejects conflicting prices across holdings and targets.
-- **Position** owns the quantity because different investors can hold different amounts of the same stock. Its market value is quantity times price. Supply one position per ticker.
-- **Portfolio** indexes positions by stock and keeps targets in a hash. A target needs only a weight and a stock, which also supplies the price for a new holding. Weights must be in [0, 1] and sum to exactly 1.
+```ruby
+split = Portfolio.new(
+  positions: [Position.new(aapl, quantity: 1)],
+  allocation: { aapl => "0.5", meta => "0.5" }
+)
 
-For each stock in either collection, compute the target value minus the current value. A missing target means a complete exit. A missing position has zero current value. Divide the absolute difference by the price to obtain the quantity. Positive differences imply buys, negative differences imply sales, and zero differences produce no trade. Comparing monetary values directly avoids dividing by the portfolio total, so an empty portfolio returns an empty list.
+split.rebalance.each do |trade|
+  puts [trade[:action], trade[:quantity].to_s("F"), trade[:stock].ticker].join(" ")
+end
+```
 
-With hash lookups, expected time and space are linear in the number of holdings and targets.
+```text
+sell 0.5 AAPL
+buy 0.2 META
+```
+
+## What the tests cover
+
+- [Stock](spec/stock_spec.rb) normalizes tickers and rejects blank symbols and invalid prices. A new quote for the same ticker still matches the same hash key.
+- [Position](spec/position_spec.rb) accepts zero and fractional quantities, preserves sub-cent values and rejects short positions.
+- [Portfolio](spec/portfolio_spec.rb) handles new holdings, full exits and repeating decimals. Empty or balanced portfolios return `[]`. Duplicate positions, conflicting prices and weights outside 0–1 or failing to sum to 1 raise `ArgumentError`.
 
 ## Scope and precision
 
 Use integers, decimal strings or BigDecimal inputs to avoid carrying floating-point errors into the calculation. Prices must be positive and quantities nonnegative. Fractional shares are allowed. BigDecimal preserves finite decimal inputs and approximates repeating quotients. The proposal applies no broker-specific rounding or minimum trade size. Tiny residual differences between purchases and sales are possible.
 
 All prices stay fixed in one currency. The portfolio is fully invested, with no separate cash balance, deposits, withdrawals, fees or taxes. Trades are proposals only. Their order does not specify execution order.
-
-## AI assistance
-
-I used OpenAI Codex to discuss the design, implement the classes and write the tests and documentation. The challenge asks applicants to share their AI conversations. The transcript is separate from this repository.

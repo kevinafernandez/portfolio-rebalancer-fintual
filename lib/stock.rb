@@ -1,15 +1,17 @@
 require "bigdecimal"
 
+# Represents a stock at its latest known price. The ticker identifies the stock
+# across price updates, including when used as a hash key.
 class Stock
   attr_reader :ticker, :current_price
 
   def initialize(ticker, current_price:)
     @ticker = ticker.strip.upcase.freeze
     @current_price = BigDecimal(current_price.to_s)
+
     raise ArgumentError, "Ticker is required" if @ticker.empty?
-    unless @current_price.finite? && @current_price.positive?
-      raise ArgumentError, "Price must be finite and positive"
-    end
+    raise ArgumentError, "Price must be finite and positive" unless valid_price?
+
     freeze
   end
 
@@ -20,5 +22,11 @@ class Stock
 
   def hash
     ticker.hash
+  end
+
+  private
+
+  def valid_price?
+    current_price.finite? && current_price.positive?
   end
 end

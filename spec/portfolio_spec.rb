@@ -67,11 +67,4 @@ RSpec.describe Portfolio do
     expect { Portfolio.new(positions: [position], allocation: { other => 1 }) }
       .to raise_error(ArgumentError, /Conflicting/)
   end
-
-  it "rejects invalid prices and short positions" do
-    [0, -1, "Infinity", "NaN"].each do |price|
-      expect { Stock.new("ABC", current_price: price) }.to raise_error(ArgumentError)
-    end
-    expect { Position.new(meta, quantity: -1) }.to raise_error(ArgumentError)
-  end
 end
